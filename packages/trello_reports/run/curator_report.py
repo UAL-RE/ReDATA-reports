@@ -329,6 +329,27 @@ def curator_2y_hard_items_time(existing_curators: dict[str, any], card):
     return curator_items_time(existing_curators, '2Y_hard', card, {'difficulty': 'hard', 'published_date': 24})
 
 
+def _get_board_cards(board):
+    """Fetch all pages in descending ID order, counting overlapping cards only once."""
+    query = f.get_cardlist_filter()['query']
+    limit = int(query['limit'])
+    cards = {}
+
+    while True:
+        page = board.get_cards(filters=query)
+        if len(page) == limit and page[-1].id in cards:
+            raise RuntimeError('Trello pagination did not advance')
+
+        for card in page:
+            cards.setdefault(card.id, card)
+
+        if len(page) < limit:
+            return list(cards.values())
+
+        # With sort=-id, the last card is the cursor for the next older page.
+        query = {**query, 'before': page[-1].id}
+
+
 def run(args):
     # Optionally writes a CSV report to file and returns a JSON array of objects with the data that was written.
 
@@ -341,10 +362,7 @@ def run(args):
 
     try:
         board = tc.get_board(environ['TRELLO_BOARD_ID'])
-        cards = board.get_cards(filters=f.get_cardlist_filter()['query'])
-
-        if len(cards) >= 1000:
-            raise Exception("Trello API returned 1000 cards. Pagination may be needed but is not yet implemented")
+        cards = _get_board_cards(board)
 
         # Preprocess board cards to filter out the ones without published_date set.
         # Do it this way instead of by returning only cards from the Published list so that
@@ -581,7 +599,8 @@ def run(args):
 
     print()
     print(f'Total curation hours:\t{f.format_duration(str(total_time) + "s", "H")}')
-    print(f'Avg hours per item:\t{f.format_duration(str(total_time / total_items) + "s", "H")}')
+    if total_items:
+        print(f'Avg hours per item:\t{f.format_duration(str(total_time / total_items) + "s", "H")}')
 
     if outfile:
         outfile.close()
